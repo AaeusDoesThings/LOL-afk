@@ -1,0 +1,16 @@
+{
+  "name": "lol-champ-select-remote-sys",
+  "version": "0.1.0",
+  "description": "Connects to the League client so champ select can be controlled remotely via phone",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "wscat": "^6.1.0"
+  }
+}

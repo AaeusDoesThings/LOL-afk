@@ -2,6 +2,7 @@
 // Run with:  npm install && npm start
 
 import { readCred, request, connectWebSocket } from './lcu.js';
+import { notify, getTopic } from './notifyMe.js';
 
 const POLL_MS = 2000;
 const PHASE_URI = '/lol-gameflow/v1/gameflow-phase';
@@ -14,9 +15,26 @@ function handlePhase(phase) {
     if (phase === lastPhase) return;
     lastPhase = phase;
     log(`Phase: ${phase}`);
-    // Later steps hook in here:
-    //   'ReadyCheck'  -> push notification / auto-accept
-    //   'ChampSelect' -> start streaming the session to the phone
+
+    if (phase === 'ReadyCheck') {
+        notify({
+            title: 'match found!',
+            message: 'Queue popped! Accept now, you have 8 seconds.',
+            priority: 5,
+            tags: ['rotating_light', 'tada'],
+
+        }).then((success) => success && log('Push sent: match found'));
+    } else if (phase === 'ChampSelect') {
+        notify({
+            title: 'champion select started!',
+            message: 'It\'s time to pick your champion!',
+            priority: 4,
+            tags: ['crossed_swords'],
+        }).then((success) => success && log('Push sent: champion select'));
+    }
+    // later steps hook:
+    // 'ChampSelect' -> start streaming the session to the phone UI
+
 }
 
 /** Resolves once the client closes (or the connection fails). */
@@ -60,7 +78,22 @@ function runSession(creds) {
 }
 
 async function main() {
-    log('Waiting for the League client... (start it any time)');
+    const topic = getTopic();
+
+    if (process.argv.includes('--test-notify')) {
+        log(`Sending test notifcation to topic "${topic}"...`);
+        const ok = await notify({
+            title: 'Test notification',
+            message: 'If you can read this, phone alert is working.',
+            priority: 4,
+            tags: ['white_check_mark'],
+        });
+        log(ok ? 'Sent! Check your phone.' : 'Failed. See the error above.');
+        process.exit(ok ? 0 : 1);
+    }
+
+    log(`Phone alerts topic: ${topic}`);
+    log('Waiting for league client... (start at any time)');
     while (true) {
         const creds = readCred();
         if (!creds) {
