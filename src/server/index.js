@@ -3,18 +3,21 @@
 
 import { readCred, request, connectWebSocket } from './lcu.js';
 import { notify, getTopic } from './notifyMe.js';
+import { createRemote } from './remote.js';
 
 const POLL_MS = 2000;
 const PHASE_URI = '/lol-gameflow/v1/gameflow-phase';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...args) => console.log(new Date().toLocaleTimeString(), ...args);
+const remote = createRemote({ log });
 
 let lastPhase = null;
 function handlePhase(phase) {
     if (phase === lastPhase) return;
     lastPhase = phase;
     log(`Phase: ${phase}`);
+    remote.setPhase(phase);
 
     if (phase === 'ReadyCheck') {
         notify({
@@ -51,6 +54,7 @@ function runSession(creds) {
         const ws = connectWebSocket(creds, {
             onOpen: async () => {
                 log(`Connected to League client on port ${creds.port}`);
+                remote.setCreds(creds);
                 // The WebSocket only sends *changes*, so fetch the current phase once.
                 try {
                     const { status, data } = await request(creds, 'GET', PHASE_URI);
@@ -61,13 +65,16 @@ function runSession(creds) {
             },
             onEvent: (evt) => {
                 if (evt.uri === PHASE_URI) handlePhase(evt.data);
+                remote.handleEvent(evt);
             },
             onClose: () => {
                 log('Client connection closed');
+                remote.setCreds(null);
                 finish();
             },
             onError: (err) => {
                 log('WebSocket error:', err.message);
+                remote.setCreds(null);
                 finish();
             },
         });
@@ -92,6 +99,7 @@ async function main() {
         process.exit(ok ? 0 : 1);
     }
 
+    remote.start();
     log(`Phone alerts topic: ${topic}`);
     log('Waiting for league client... (start at any time)');
     while (true) {

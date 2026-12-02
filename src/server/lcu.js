@@ -3,8 +3,8 @@
 // The league client writes a 'lockfile' while it is running. It contains the LeagueClient: <pid>:<port>:<password>:<protocol>
 // We use the port + password to talk to the client's local HTTPS server and websocket
 
-import fs from 'node:fs'
-import https from 'node:https'
+import fs from 'fs'
+import https from 'https'
 import WebSocket from 'ws'
 
 const candidate_path = [

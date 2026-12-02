@@ -1,2 +1,4 @@
 node_modules/
 .ntfy-topic
+.remote-token
+README.md

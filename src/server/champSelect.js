@@ -1,0 +1,86 @@
+// champSelect.js — helpers for the League client's champ select session.
+//
+// The raw session (GET /lol-champ-select/v1/session) is big and awkward.
+// shapeSession() turns it into a small object that is easy to render on a phone.
+
+export const SESSION_URI = '/lol-champ-select/v1/session';
+export const PICKABLE_URI = '/lol-champ-select/v1/pickable-champion-ids';
+export const BANNABLE_URI = '/lol-champ-select/v1/bannable-champion-ids';
+
+// `actions` is an array of groups (ban phase, pick phase, ...). Flatten it.
+const flatActions = (session) => (session.actions ?? []).flat();
+
+/**
+ * Finds the pick/ban action that belongs to me.
+ *
+ * - If one is in progress (it's my turn), that one wins.
+ * - Otherwise, unless inProgressOnly is set, my pending pick is returned so I
+ *   can hover a champion before my turn arrives.
+ * - Returns null when there is nothing to act on (e.g. ARAM has no actions).
+ */
+export function findMyAction(session, { inProgressOnly = false } = {}) {
+    const mine = flatActions(session).filter(
+        (a) =>
+            a.actorCellId === session.localPlayerCellId &&
+            !a.completed &&
+            (a.type === 'pick' || a.type === 'ban')
+    );
+    const active = mine.find((a) => a.isInProgress);
+    if (active) return active;
+    if (inProgressOnly) return null;
+    return mine.find((a) => a.type === 'pick') ?? null;
+}
+
+/** Changes whenever "what I can do right now" changes (used to refetch champion lists). */
+export function actionKey(session) {
+    const a = findMyAction(session);
+    return a ? `${a.id}:${a.type}:${a.isInProgress}` : 'none';
+}
+
+/** Raw LCU session -> compact state for the phone. */
+export function shapeSession(session, lists = {}) {
+    const lockedCells = new Set(
+        flatActions(session)
+            .filter((a) => a.type === 'pick' && a.completed && a.championId > 0)
+            .map((a) => a.actorCellId)
+    );
+
+    const player = (p) => ({
+        cellId: p.cellId,
+        position: p.assignedPosition || null,
+        championId: p.championId || 0,
+        intentChampionId: p.championPickIntent || 0,
+        locked: lockedCells.has(p.cellId),
+        isMe: p.cellId === session.localPlayerCellId,
+    });
+
+    const action = findMyAction(session);
+    const timer = session.timer ?? {};
+
+    return {
+        timer: {
+            phase: timer.phase ?? null,
+            timeLeftMs: Math.max(0, Math.round(timer.adjustedTimeLeftInPhase ?? 0)),
+            totalMs: timer.totalTimeInPhase ?? 0,
+            infinite: Boolean(timer.isInfinite),
+        },
+        myCellId: session.localPlayerCellId,
+        myTeam: (session.myTeam ?? []).map(player),
+        theirTeam: (session.theirTeam ?? []).map(player),
+        bans: {
+            myTeam: session.bans?.myTeamBans ?? [],
+            theirTeam: session.bans?.theirTeamBans ?? [],
+        },
+        // What the phone should offer right now: hover/lock a pick or a ban.
+        action: action
+            ? {
+                id: action.id,
+                type: action.type,
+                isMyTurn: Boolean(action.isInProgress),
+                championId: action.championId || 0,
+            }
+            : null,
+        pickableChampionIds: lists.pickable ?? [],
+        bannableChampionIds: lists.bannable ?? [],
+    };
+}
