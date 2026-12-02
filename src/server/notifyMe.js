@@ -7,10 +7,10 @@
 //
 // Override with the NTFY_TOPIC env var (or NTFY_SERVER for a self-hosted server).
 
-import fs from 'node:fs';
-import crypto from 'node:crypto';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import fs from 'fs';
+import crypto from 'crypto';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 const SERVER = (process.env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/+$/, '');
 const TOPIC_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '.ntfy-topic');
