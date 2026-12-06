@@ -3,6 +3,7 @@
 //   GET  /api/state    current phase + champ select state (JSON)
 //   POST /api/hover    { "championId": 22 }  hover a pick (or ban, if banning)
 //   POST /api/lock     lock in the hovered champion (only on your turn)
+//   POST /api/accept   accept the match while the ready check popup is showing
 //   WS   /ws           pushes { type: "state", state } on every change
 //
 // Every request needs the pairing token, either as
@@ -11,7 +12,7 @@
 // The token is generated once and saved in .remote-token next to this file.
 //
 // Env vars: REMOTE_PORT (8787), REMOTE_HOST (0.0.0.0), REMOTE_TOKEN,
-//           REMOTE_DRY_RUN=1 (log hover/lock commands instead of sending them)
+//           REMOTE_DRY_RUN=1 (log hover/lock/accept commands instead of sending them)
 import http from 'http';
 import os from 'os';
 import fs from 'fs';
@@ -32,6 +33,18 @@ import {
 const TOKEN_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '.remote-token');
 const MAX_BODY_BYTES = 10_000;
 const HEARTBEAT_MS = 25_000;
+
+const READY_CHECK_URI = '/lol-matchmaking/v1/ready-check';
+const READY_CHECK_ACCEPT_URI = `${READY_CHECK_URI}/accept`;
+
+function shapeReadyCheck(data, seenAt) {
+    if (!data || data.state !== 'InProgress') return null;
+    return {
+        playerResponse: data.playerResponse ?? 'None',
+        timer: typeof data.timer === 'number' ? data.timer : null,
+        seenAt,
+    };
+}
 
 class HttpError extends Error {
     constructor(status, message) {
@@ -132,6 +145,7 @@ export function createRemote({
     let lists = { pickable: [], bannable: [] };
     let listsKey = null;
     let dryHover = null; // dry run only: the last simulated hover, so lock can be rehearsed too
+    let readyCheck = null; // readyCheck state
 
     // ---------- state + broadcasting ----------
 
@@ -139,6 +153,7 @@ export function createRemote({
         return {
             connected: Boolean(creds),
             phase,
+            readyCheck,
             champSelect: session ? shapeSession(session, lists) : null,
             serverTime: Date.now(),
         };
@@ -194,25 +209,52 @@ export function createRemote({
         refreshLists();
     }
 
+    function applyReadyCheck(data) {
+        readyCheck = shapeReadyCheck(data, readyCheck?.seenAt ?? Date.now());
+    }
+
+    async function refreshReadyCheck() {
+        const c = creds;
+        if (!c) return;
+        let next = null;
+        try {
+            const { status, data } = await request(c, 'GET', READY_CHECK_URI);
+            if (status === 200) next = data;
+        } catch {
+            /* treat as no ready check for rn */
+        }
+        if (creds !== c) return; // the client went away while we were asking
+        applyReadyCheck(next);
+        broadcast();
+    }
+
     // need hooks for the league client
     function setCreds(c) {
         creds = c;
         if (!c) {
             phase = null;
+            readyCheck = null;
             clearSession();
             broadcast();
             return;
         }
-        refreshSession(); // we may have connected in the middle of champ select
+        refreshSession();
+        refreshReadyCheck();
     }
 
     function setPhase(p) {
         phase = p;
         if (p !== 'ChampSelect') clearSession();
+        if (p !== 'ReadyCheck') readyCheck = null;
         broadcast();
     }
 
     function handleEvent(evt) {
+        if (evt.uri === READY_CHECK_URI) {
+            applyReadyCheck(evt.eventType === 'Delete' ? null : evt.data);
+            broadcast();
+            return;
+        }
         if (evt.uri !== SESSION_URI) return;
         if (evt.eventType === 'Delete') {
             clearSession();
@@ -237,7 +279,7 @@ export function createRemote({
         return { c, s: r.data };
     }
 
-    async function hover(championId) {
+    async function hoverChamp(championId) {
         const { c, s } = await freshSession();
         const action = findMyAction(s);
         if (!action) throw new HttpError(409, 'No pick or ban is available to you right now');
@@ -266,7 +308,7 @@ export function createRemote({
         return { ok: true, actionId: action.id, type: action.type, championId };
     }
 
-    async function lock() {
+    async function lockChamp() {
         const { c, s } = await freshSession();
         const action = findMyAction(s, { inProgressOnly: true });
         if (!action) throw new HttpError(409, "It's not your turn yet");
@@ -297,6 +339,47 @@ export function createRemote({
         return { ok: true, actionId: action.id, type: action.type, championId };
     }
 
+    async function acceptReadyCheck() {
+        const c = creds;
+        if (!c) throw new HttpError(503, 'League client is not connected');
+
+        // Ask the client itself (GET), not our cached copy, so a stale phone
+        // screen can't accept a ready check that is already over.
+        let r;
+        try {
+            r = await request(c, 'GET', READY_CHECK_URI);
+        } catch (err) {
+            throw new HttpError(502, `Could not reach the League client: ${err.message}`);
+        }
+        const check = r.status === 200 ? r.data : null;
+        if (!check || check.state !== 'InProgress') {
+            throw new HttpError(409, 'No ready check is in progress');
+        }
+        if (check.playerResponse === 'Accepted') {
+            return { ok: true, accepted: true };
+        }
+        if (check.playerResponse === 'Declined') {
+            throw new HttpError(409, 'You have already declined the match');
+        }
+        if (dryRun) {
+            log(`[dry run] would accept the ready check`);
+            return { ok: true, dryRun: true };
+        }
+
+        let r2;
+        try {
+            r2 = await request(c, 'POST', READY_CHECK_ACCEPT_URI);
+        } catch (err) {
+            throw new HttpError(502, `Could not reach the League client: ${err.message}`);
+        }
+        if (r2.status >= 300) {
+            throw new HttpError(502, `League client rejected the accept (HTTP ${r2.status})`);
+        }
+        log(`Accepted the ready check`);
+        refreshReadyCheck();
+        return { ok: true };
+    }
+
     // ---------- HTTP + WebSocket ----------
 
     const server = http.createServer(async (req, res) => {
@@ -324,11 +407,15 @@ export function createRemote({
                 if (!Number.isInteger(championId) || championId <= 0) {
                     throw new HttpError(400, 'championId must be a positive integer');
                 }
-                return sendJson(res, 200, await hover(championId));
+                return sendJson(res, 200, await hoverChamp(championId));
             }
 
             if (req.method === 'POST' && pathname === '/api/lock') {
-                return sendJson(res, 200, await lock());
+                return sendJson(res, 200, await lockChamp());
+            }
+
+            if (req.method === 'POST' && pathname === '/api/accept') {
+                return sendJson(res, 200, await acceptReadyCheck());
             }
 
             throw new HttpError(404, 'Not found');
