@@ -34,7 +34,8 @@ export function findMyAction(session, { inProgressOnly = false } = {}) {
 /** Changes whenever "what I can do right now" changes (used to refetch champion lists). */
 export function actionKey(session) {
     const a = findMyAction(session);
-    return a ? `${a.id}:${a.type}:${a.isInProgress}` : 'none';
+    const phase = session.timer?.phase ?? '';
+    return a ? `${a.id}:${a.type}:${a.isInProgress}:${a.phase}` : `none:${phase}`;
 }
 
 /** Raw LCU session -> compact state for the phone. */
@@ -56,6 +57,10 @@ export function shapeSession(session, lists = {}) {
 
     const action = findMyAction(session);
     const timer = session.timer ?? {};
+    const myCells = new Set((session.myTeam ?? []).map((p) => p.cellId));
+    const banDone = flatActions(session).filter(
+        (a) => a.type === 'ban' && a.championId > 0 && a.completed);
+    const bansFor = (fromClient, mine) => fromClient?.length ? fromClient : banDone.filter((a) => myCells.has(a.actorCellId) === mine).map((a) => a.championId);
 
     return {
         timer: {
@@ -68,8 +73,8 @@ export function shapeSession(session, lists = {}) {
         myTeam: (session.myTeam ?? []).map(player),
         theirTeam: (session.theirTeam ?? []).map(player),
         bans: {
-            myTeam: session.bans?.myTeamBans ?? [],
-            theirTeam: session.bans?.theirTeamBans ?? [],
+            myTeam: bansFor(session.bans?.myTeam, true),
+            theirTeam: bansFor(session.bans?.theirTeam, false),
         },
         // What the phone should offer right now: hover/lock a pick or a ban.
         action: action
