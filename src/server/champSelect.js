@@ -10,14 +10,6 @@ export const BANNABLE_URI = '/lol-champ-select/v1/bannable-champion-ids';
 // `actions` is an array of groups (ban phase, pick phase, ...). Flatten it.
 const flatActions = (session) => (session.actions ?? []).flat();
 
-/**
- * Finds the pick/ban action that belongs to me.
- *
- * - If one is in progress (it's my turn), that one wins.
- * - Otherwise, unless inProgressOnly is set, my pending pick is returned so I
- *   can hover a champion before my turn arrives.
- * - Returns null when there is nothing to act on (e.g. ARAM has no actions).
- */
 export function findMyAction(session, { inProgressOnly = false } = {}) {
     const mine = flatActions(session).filter(
         (a) =>
@@ -35,7 +27,7 @@ export function findMyAction(session, { inProgressOnly = false } = {}) {
 export function actionKey(session) {
     const a = findMyAction(session);
     const phase = session.timer?.phase ?? '';
-    return a ? `${a.id}:${a.type}:${a.isInProgress}:${a.phase}` : `none:${phase}`;
+    return a ? `${a.id}:${a.type}:${a.isInProgress}:${phase}` : `none:${phase}`;
 }
 
 /** Raw LCU session -> compact state for the phone. */
@@ -59,8 +51,18 @@ export function shapeSession(session, lists = {}) {
     const timer = session.timer ?? {};
     const myCells = new Set((session.myTeam ?? []).map((p) => p.cellId));
     const banDone = flatActions(session).filter(
-        (a) => a.type === 'ban' && a.championId > 0 && a.completed);
+        (a) => a.type === 'ban' && a.completed && a.championId > 0);
     const bansFor = (fromClient, mine) => fromClient?.length ? fromClient : banDone.filter((a) => myCells.has(a.actorCellId) === mine).map((a) => a.championId);
+
+    const myBans = bansFor(session.bans?.myTeamBans, true);
+    const theirBans = bansFor(session.bans?.theirTeamBans, false);
+    const taken = new Set([
+        ...myBans,
+        ...theirBans,
+        ...flatActions(session)
+            .filter((a) => a.type === 'pick' && a.completed && a.championId > 0)
+            .map((a) => a.championId),
+    ]);
 
     return {
         timer: {
@@ -73,8 +75,8 @@ export function shapeSession(session, lists = {}) {
         myTeam: (session.myTeam ?? []).map(player),
         theirTeam: (session.theirTeam ?? []).map(player),
         bans: {
-            myTeam: bansFor(session.bans?.myTeam, true),
-            theirTeam: bansFor(session.bans?.theirTeam, false),
+            myTeam: myBans,
+            theirTeam: theirBans
         },
         // What the phone should offer right now: hover/lock a pick or a ban.
         action: action
@@ -85,7 +87,7 @@ export function shapeSession(session, lists = {}) {
                 championId: action.championId || 0,
             }
             : null,
-        pickableChampionIds: lists.pickable ?? [],
+        pickableChampionIds: (lists.pickable ?? []).filter((id) => !taken.has(id)),
         bannableChampionIds: lists.bannable ?? [],
     };
 }

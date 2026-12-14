@@ -180,19 +180,34 @@ export function createRemote({
         const key = actionKey(session);
         if (key === listsKey) return;
         listsKey = key;
-        try {
-            const [p, b] = await Promise.all([
-                request(c, 'GET', PICKABLE_URI),
-                request(c, 'GET', BANNABLE_URI),
-            ]);
-            lists = {
-                pickable: p.status === 200 && Array.isArray(p.data) ? p.data : [],
-                bannable: b.status === 200 && Array.isArray(b.data) ? b.data : [],
-            };
-        } catch (err) {
-            log('Could not read champion lists:', err.message);
+
+        // The client can lag behind its own session events: right when the ban
+        // turn starts, the bannable list may still be [-1]. When it's my turn
+        // (outside PLANNING, where [-1] is normal), keep asking for a moment.
+        const a = findMyAction(session);
+        const waiting = Boolean(a?.isInProgress) && session.timer?.phase !== 'PLANNING';
+        for (let attempt = 0; attempt < 8; attempt++) {
+            if (creds !== c || listsKey !== key) return; // newer turn took over
+            try {
+                const [p, b] = await Promise.all([
+                    request(c, 'GET', PICKABLE_URI),
+                    request(c, 'GET', BANNABLE_URI),
+                ]);
+                if (creds !== c || listsKey !== key) return;
+                lists = {
+                    pickable: p.status === 200 && Array.isArray(p.data) ? p.data : [],
+                    bannable: b.status === 200 && Array.isArray(b.data) ? b.data : [],
+                };
+            } catch (err) {
+                log('Could not read champion lists:', err.message);
+            }
+            broadcast();
+            const wanted = a?.type === 'ban' ? lists.bannable : lists.pickable;
+            if (!waiting || wanted.some((id) => id > 0)) return;
+            await new Promise((resolve) => setTimeout(resolve, 500));
         }
-        broadcast();
+        // Still nothing: let the next session event try again.
+        if (listsKey === key) listsKey = null;
     }
 
     async function refreshSession() {
