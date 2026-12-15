@@ -183,10 +183,10 @@ export function createRemote({
 
         // The client can lag behind its own session events: right when the ban
         // turn starts, the bannable list may still be [-1]. When it's my turn
-        // (outside PLANNING, where [-1] is normal), keep asking for a moment.
+        // (outside PLANNING, where [-1] is normal), keep asking until it fills in or the turn changes (about 30 s).
         const a = findMyAction(session);
         const waiting = Boolean(a?.isInProgress) && session.timer?.phase !== 'PLANNING';
-        for (let attempt = 0; attempt < 8; attempt++) {
+        for (let attempt = 0; attempt < 60; attempt++) {
             if (creds !== c || listsKey !== key) return; // newer turn took over
             try {
                 const [p, b] = await Promise.all([
@@ -305,7 +305,10 @@ export function createRemote({
             'GET',
             action.type === 'ban' ? BANNABLE_URI : PICKABLE_URI
         ).catch(() => null);
-        if (allowed?.status === 200 && Array.isArray(allowed.data) && !allowed.data.includes(championId)) {
+        // Only trust the list when it has real champion IDs. The client can answer
+        // [-1] ("nothing known") during a ban turn; then let the client decide.
+        const known = Array.isArray(allowed?.data) && allowed.data.some((id) => id > 0);
+        if (allowed?.status === 200 && known && !allowed.data.includes(championId)) {
             throw new HttpError(400, `Champion ${championId} can't be ${verb} right now`);
         }
 
@@ -341,17 +344,46 @@ export function createRemote({
             return { ok: true, dryRun: true, actionId: action.id, type: action.type, championId };
         }
 
+        // The client can answer "OK" and still leave the pick/ban open, so after
+        // each method, look at the session again and only stop once it is done.
         const base = `${SESSION_URI}/actions/${action.id}`;
-        let r = await request(c, 'POST', `${base}/complete`, { championId });
-        if (r.status >= 300) {
-            // Some client versions only accept completion through a PATCH.
-            r = await request(c, 'PATCH', base, { championId, completed: true });
+        const isDone = async () => {
+            for (let i = 0; i < 4; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                const r = await request(c, 'GET', SESSION_URI).catch(() => null);
+                if (!r || r.status !== 200) return true; // session ended: nothing left open
+                const a = (r.data.actions ?? []).flat().find((x) => x.id === action.id);
+                if (!a || a.completed) return true;
+            }
+            return false;
+        };
+        const methods = [
+            ['POST /complete', () => request(c, 'POST', `${base}/complete`, { championId })],
+            ['PATCH completed', () => request(c, 'PATCH', base, { championId, completed: true })],
+            ['POST /complete (full action)', () =>
+                request(c, 'POST', `${base}/complete`, { ...action, championId, completed: true })],
+        ];
+        const tried = [];
+        for (const [name, send] of methods) {
+            let r;
+            try {
+                r = await send();
+            } catch (err) {
+                tried.push(`${name}: ${err.message}`);
+                continue;
+            }
+            if (r.status >= 300) {
+                tried.push(`${name}: HTTP ${r.status}`);
+                continue;
+            }
+            if (await isDone()) {
+                log(`Locked in champion ${championId} (${action.type}) via ${name}`);
+                return { ok: true, actionId: action.id, type: action.type, championId, method: name };
+            }
+            tried.push(`${name}: accepted but still open`);
         }
-        if (r.status >= 300) {
-            throw new HttpError(502, `League client rejected the lock-in (HTTP ${r.status})`);
-        }
-        log(`Locked in champion ${championId} (${action.type})`);
-        return { ok: true, actionId: action.id, type: action.type, championId };
+        log(`Lock-in failed. Tried: ${tried.join('; ')}`);
+        throw new HttpError(502, `League client did not lock the ${action.type} (${tried.join('; ')})`);
     }
 
     async function acceptReadyCheck() {
