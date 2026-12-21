@@ -4,7 +4,7 @@ export class ApiError extends Error {
     }
 }
 
-// "100.78.84.49:8787" -> "http://100.78.84.49:8787"
+// "100.x.x.x" -> "http://100.x.x.x"
 export function normalizeBaseUrl(address: string): string {
     let url = address.trim();
     if (!/^https?:\/\//i.test(url)) url = `http://${url}`;

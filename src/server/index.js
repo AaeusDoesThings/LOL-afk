@@ -26,7 +26,6 @@ function handlePhase(phase) {
             message: autoAccept ? 'Queue popped! Accepting automatically.' : 'Queue popped! Accept now, you have 10 seconds.',
             priority: 5,
             tags: ['rotating_light', 'tada'],
-
         }).then((success) => success && log('Push sent: match found'));
     } else if (phase === 'ChampSelect') {
         notify({
