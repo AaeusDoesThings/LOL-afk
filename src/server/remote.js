@@ -36,6 +36,9 @@ const HEARTBEAT_MS = 25_000;
 
 const READY_CHECK_URI = '/lol-matchmaking/v1/ready-check';
 const READY_CHECK_ACCEPT_URI = `${READY_CHECK_URI}/accept`;
+const autoAccept = process.env.REMOTE_AUTO_ACCEPT === '1';
+const delayEnvironment = Number(process.env.REMOTE_AUTO_ACCEPT_DELAY);
+const autoAcceptDelayMS = process.env.REMOTE_AUTO_ACCEPT_DELAY && Number.isFinite(delayEnvironment) && delayEnvironment >= 0 ? delayEnvironment : 2000;
 
 function shapeReadyCheck(data, seenAt) {
     if (!data || data.state !== 'InProgress') return null;
@@ -146,6 +149,8 @@ export function createRemote({
     let listsKey = null;
     let dryHover = null; // dry run only: the last simulated hover, so lock can be rehearsed too
     let readyCheck = null; // readyCheck state
+    let autoAcceptTimer = null;
+    let autoAcceptFor = null; // seenAt of the ready check we already scheduled
 
     // ---------- state + broadcasting ----------
 
@@ -160,6 +165,7 @@ export function createRemote({
     }
 
     function broadcast() {
+        maybeAutoAcc();
         const message = JSON.stringify({ type: 'state', state: snapshot() });
         for (const ws of clients) {
             if (ws.readyState === 1) ws.send(message);
@@ -226,6 +232,32 @@ export function createRemote({
 
     function applyReadyCheck(data) {
         readyCheck = shapeReadyCheck(data, readyCheck?.seenAt ?? Date.now());
+    }
+
+    function maybeAutoAcc() {
+        if (!autoAccept) return;
+
+        if (!readyCheck) {
+            clearTimeout(autoAcceptTimer);
+            autoAcceptTimer = null;
+            autoAcceptFor = null;
+            return;
+        }
+
+        if (readyCheck.playerResponse !== 'None') {
+            clearTimeout(autoAcceptTimer);
+            autoAcceptTimer = null;
+            return;
+        }
+
+        if (autoAcceptFor === readyCheck.seenAt) return;
+
+        autoAcceptFor = readyCheck.seenAt;
+        log(`Auto-accepting ready check in ${autoAcceptDelayMS} ms`);
+        autoAcceptTimer = setTimeout(() => {
+            autoAcceptTimer = null;
+            acceptReadyCheck().catch((err) => log(`Auto accept failed: ${err.message}`));
+        }, autoAcceptDelayMS);
     }
 
     async function refreshReadyCheck() {
@@ -510,7 +542,7 @@ export function createRemote({
     function start() {
         server.on('error', (err) => log(`Remote server error: ${err.message}`));
         server.listen(port, host, () => {
-            log(`Phone server listening on port ${port}${dryRun ? ' (DRY RUN: commands are not sent)' : ''}`);
+            log(`Phone server listening on port ${port}${dryRun ? ' (DRY RUN: commands are not sent)' : ''}${autoAccept ? `(AUTO-ACCEPT in ${autoAcceptDelayMS} ms)` : ''}`);
             for (const ip of lanAddresses()) {
                 log(`Phone URL: http://${ip}:${port}`);
             }
