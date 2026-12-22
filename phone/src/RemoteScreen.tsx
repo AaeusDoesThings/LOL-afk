@@ -3,6 +3,9 @@ import { useRemote } from './useRemote';
 import type { Pairing } from './storage';
 import { recDots } from './recDots';
 import { useChampions } from './ddragon';
+import { useEffect, useMemo, useState } from 'react';
+import { ApiClient, ApiError, normalizeBaseUrl } from './api';
+import ReadyCheckCard from './ReadyCheckCard';
 
 const LABEL = {
     connecting: 'Connecting...',
@@ -16,10 +19,34 @@ export default function RemoteScreen({ pairing, onDisconnect }: { pairing: Pairi
     const dots = recDots(status === 'reconnecting');
     const champs = useChampions();
     const ids: number[] = (state?.champSelect?.pickableChampionIds ?? []).filter((id: number) => id > 0);
+
+    const api = useMemo(() => new ApiClient(normalizeBaseUrl(pairing.address), pairing.token), [pairing.token, pairing.address]);
+    const [accepting, setAccepting] = useState(false);
+    const [acceptingErr, setAcceptingErr] = useState('');
+
+    useEffect(() => {
+        if (!state?.readyCheck) setAcceptingErr('');
+    }, [state?.readyCheck]);
+
+    async function accept() {
+        setAccepting(true);
+        setAcceptingErr('');
+        try {
+            await api.accept();
+        } catch (err) {
+            setAcceptingErr(err instanceof ApiError ? err.message : `Could not reach the server: ${String(err)}`);
+        } finally {
+            setAccepting(false);
+        }
+    }
+
+
     return (
         <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
             <Text style={{ fontSize: 22, fontWeight: '600' }}>{status === 'reconnecting' ? `Reconnecting${dots}` : LABEL[status]}</Text>
-            <Text>Phase: {state?.phase ?? '-'}</Text>
+            <Text>{state?.readyCheck ? (
+                <ReadyCheckCard readyCheck={state.readyCheck} onAccept={accept} busy={accepting} error={acceptingErr} />
+            ) : null} Phase: {state?.phase ?? '-'}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {ids.slice(0, 12).map((id) => (
                     <View key={id} style={{ alignItems: 'center', width: 64 }}>
