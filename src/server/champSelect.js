@@ -17,7 +17,8 @@ export function findMyAction(session, { inProgressOnly = false } = {}) {
             !a.completed &&
             (a.type === 'pick' || a.type === 'ban')
     );
-    const active = mine.find((a) => a.isInProgress);
+    const planning = session?.timer?.phase === 'PLANNING';
+    const active = planning ? null : mine.find((a) => a.isInProgress);
     if (active) return active;
     if (inProgressOnly) return null;
     return mine.find((a) => a.type === 'pick') ?? null;
@@ -39,6 +40,8 @@ export function shapeSession(session, lists = {}) {
     );
 
     const player = (p) => ({
+        spell1Id: p.spell1Id || 0,
+        spell2Id: p.spell2Id || 0,
         cellId: p.cellId,
         position: p.assignedPosition || null,
         championId: p.championId || 0,
@@ -67,7 +70,9 @@ export function shapeSession(session, lists = {}) {
     return {
         timer: {
             phase: timer.phase ?? null,
-            timeLeftMs: Math.max(0, Math.round(timer.adjustedTimeLeftInPhase ?? 0)),
+            timeLeftMs: Math.max(0, Math.round(timer.internalNowInEpochMs
+        ? timer.internalNowInEpochMs + timer.adjustedTimeLeftInPhase - Date.now()
+        : timer.adjustedTimeLeftInPhase ?? 0)),
             totalMs: timer.totalTimeInPhase ?? 0,
             infinite: Boolean(timer.isInfinite),
         },
