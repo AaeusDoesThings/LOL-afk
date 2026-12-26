@@ -744,7 +744,7 @@ export function createRemote({
       for (const ip of lanAddresses()) {
         log(`Phone URL: http://${ip}:${port}`);
       }
-      log(`Pairing token: ${getToken()}`);
+      // log(`Pairing token: ${getToken()}`);
     });
   }
 

@@ -100,7 +100,7 @@ async function main() {
     }
 
     remote.start();
-    log(`Phone alerts topic: ${topic}`);
+    // log(`Phone alerts topic: ${topic}`);
     log('Waiting for league client... (start at any time)');
     while (true) {
         const creds = readCred();
