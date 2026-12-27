@@ -6,6 +6,7 @@ import { notify, getTopic } from './notifyMe.js';
 import { createRemote } from './remote.js';
 
 const POLL_MS = 2000;
+const autoAccept = process.env.REMOTE_AUTO_ACCEPT === '1';
 const PHASE_URI = '/lol-gameflow/v1/gameflow-phase';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,10 +23,9 @@ function handlePhase(phase) {
     if (phase === 'ReadyCheck') {
         notify({
             title: 'match found!',
-            message: 'Queue popped! Accept now, you have 8 seconds.',
+            message: autoAccept ? 'Queue popped! Accepting automatically.' : 'Queue popped! Accept now, you have 10 seconds.',
             priority: 5,
             tags: ['rotating_light', 'tada'],
-
         }).then((success) => success && log('Push sent: match found'));
     } else if (phase === 'ChampSelect') {
         notify({
@@ -100,7 +100,7 @@ async function main() {
     }
 
     remote.start();
-    log(`Phone alerts topic: ${topic}`);
+    // log(`Phone alerts topic: ${topic}`);
     log('Waiting for league client... (start at any time)');
     while (true) {
         const creds = readCred();
