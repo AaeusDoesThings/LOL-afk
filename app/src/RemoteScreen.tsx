@@ -83,13 +83,6 @@ export default function RemoteScreen({
   const [vibrate, setVibrate] = useState(true);
   const waitingForAns =
     status === "live" && state?.readyCheck?.playerResponse === "None";
-
-  console.log(
-    "ready check:",
-    vibrate,
-    status,
-    state?.readyCheck?.playerResponse,
-  );
   useEffect(() => {
     if (!vibrate || !waitingForAns) return;
     Vibration.vibrate();
