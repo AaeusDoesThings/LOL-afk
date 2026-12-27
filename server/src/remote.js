@@ -25,7 +25,7 @@ const HEARTBEAT_MS = 25_000;
 
 const READY_CHECK_URI = "/lol-matchmaking/v1/ready-check";
 const READY_CHECK_ACCEPT_URI = `${READY_CHECK_URI}/accept`;
-const autoAccept = process.env.REMOTE_AUTO_ACCEPT === "1";
+let autoAccept = process.env.REMOTE_AUTO_ACCEPT === "1";
 const delayEnvironment = Number(process.env.REMOTE_AUTO_ACCEPT_DELAY);
 const autoAcceptDelayMS =
   process.env.REMOTE_AUTO_ACCEPT_DELAY &&
@@ -255,6 +255,30 @@ export function createRemote({
         log(`Auto accept failed: ${err.message}`),
       );
     }, autoAcceptDelayMS);
+  }
+
+  function setAutoAccept(on) {
+    autoAccept = on;
+    if (!on) {
+      clearTimeout(autoAcceptTimer);
+      autoAcceptTimer = null;
+      autoAcceptFor = null;
+    }
+    log(`Auto-accept ${on ? "on" : "off"}`);
+    broadcast();
+    return { ok: true, autoAccept };
+  }
+
+  async function getMe() {
+    if (!creds) throw new HttpError(503, "League client is not connected.");
+    const r = await request(creds, "GET", "/lol-summoner/v1/current-summoner");
+    if (r.status !== 200)
+      throw new HttpError(
+        502,
+        `Could not read your account (HTTP ${r.status})`,
+      );
+    const { gameName, tagLine, displayName } = r.data;
+    return { name: gameName ? `${gameName}#${tagLine}` : displayName };
   }
 
   async function refreshReadyCheck() {
@@ -693,6 +717,16 @@ export function createRemote({
         return sendJson(res, 200, await saveRunePage(body));
       }
 
+      if (req.method === "POST" && pathname === "/api/auto-accept") {
+        const { enabled } = await readJson(req);
+        if (typeof enabled !== "boolean")
+          throw new HttpError(400, "enabled must be true or false");
+        return sendJson(res, 200, setAutoAccept(enabled));
+      }
+
+      if (req.method === "GET" && pathname === "/api/me") {
+        return sendJson(res, 200, await getMe());
+      }
       throw new HttpError(404, "Not found");
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
@@ -748,5 +782,11 @@ export function createRemote({
     });
   }
 
-  return { start, setCreds, setPhase, handleEvent };
+  return {
+    start,
+    setCreds,
+    setPhase,
+    handleEvent,
+    isAutoAccept: () => autoAccept,
+  };
 }
