@@ -72,3 +72,39 @@ export function useRuneTrees(): RuneTree[] {
   }, []);
   return trees;
 }
+
+export type Ability = {
+  key: string; name: string; icon: string; description: string;
+  cooldown?: string; cost?: string; range?: string;
+}
+
+const cache: Record<number, Ability[]> = {};
+
+const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "");
+
+export async function loadAbilities(champ: Champion): Promise<Ability[]> {
+  if (cache[champ.id]) return cache[champ.id];
+
+  const [, version, file] = champ.icon.match(/cdn\/([^/]+)\/img\/champion\/(.+)\.png$/)!;
+  const res = await fetch(`${BASE}/cdn/${version}/data/en_US/champion/${file}.json`);
+  const data = (await res.json()).data[file];
+  const img = `${BASE}/cdn/${version}/img`;
+
+  return (cache[champ.id] = [
+    {
+      key: "P",
+      name: data.passive.name,
+      icon: `${img}/passive/${data.passive.image.full}`,
+      description: plain(data.passive.description),
+    },
+    ...data.spells.map((s: any, i: number) => ({
+      key: "QWER"[i],
+      name: s.name,
+      icon: `${img}/spell/${s.image.full}`,
+      description: plain(s.description),
+      cooldown: s.cooldownBurn,
+      cost: s.costBurn,
+      range: s.rangeBurn,
+    })),
+  ]);
+}

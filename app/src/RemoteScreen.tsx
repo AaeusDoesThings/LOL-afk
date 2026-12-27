@@ -1,4 +1,4 @@
-import { Image, View, Button, ScrollView, Text, Modal } from "react-native";
+import { View, Button, Text, Modal } from "react-native";
 import { useRemote } from "./useRemote";
 import type { Pairing } from "./storage";
 import { recDots } from "./recDots";
@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiClient, ApiError, normalizeBaseUrl } from "./api";
 import ReadyCheckCard from "./ReadyCheckCard";
 import ChampSelectView from "./ChampSelectView";
+import ChampionBrowser from "./ChampionBrowser";
 
 const LABEL = {
   connecting: "Connecting...",
@@ -14,6 +15,15 @@ const LABEL = {
   reconnecting: "Reconnecting...",
   "auth-failed": "Pairing token no longer valid. Disconnect and pair again.",
 } as const;
+
+const PHASES: Record<string, string> = {
+  None: "Waiting for a lobby",
+  Lobby: "In Lobby",
+  Matchmaking: "Searching for a match",
+  ReadyCheck: "Match Found",
+  GameStart: "Game Start",
+  InProgress: "Get back on yo pc mate",
+};
 
 export default function RemoteScreen({
   pairing,
@@ -25,10 +35,7 @@ export default function RemoteScreen({
   const { state, status } = useRemote(pairing);
   const dots = recDots(status === "reconnecting");
   const champs = useChampions();
-  const ids: number[] = (state?.champSelect?.pickableChampionIds ?? []).filter(
-    (id: number) => id > 0,
-  );
-
+  
   const api = useMemo(
     () => new ApiClient(normalizeBaseUrl(pairing.address), pairing.token),
     [pairing.token, pairing.address],
@@ -73,48 +80,24 @@ export default function RemoteScreen({
   }
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
-      <Text style={{ fontSize: 22, fontWeight: "600" }}>
+    <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: "#0a1428" }}>
+      <Text style={{ color: "#a09b8c", textAlign: "center" }}>
         {status === "reconnecting" ? `Reconnecting${dots}` : LABEL[status]}
       </Text>
-      <Text>Phase: {state?.phase ?? "-"}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {ids.slice(0, 12).map((id) => (
-          <View key={id} style={{ alignItems: "center", width: 64 }}>
-            {champs[id] ? (
-              <Image
-                source={{ uri: champs[id].icon }}
-                style={{ width: 56, height: 56, borderRadius: 8 }}
-                onError={(e) =>
-                  console.log(
-                    "image error",
-                    champs[id].icon,
-                    e.nativeEvent.error,
-                  )
-                }
-                onLoad={() => console.log("image ok")}
-              />
-            ) : null}
-            <Text style={{ fontSize: 11 }} numberOfLines={1}>
-              {champs[id]?.name ?? id}
-            </Text>
-          </View>
-        ))}
+      <Text style={{ color: "#f0e6d2", fontSize: 24, fontWeight: "800", textAlign: "center", fontFamily: "Georgia"}}>
+        {PHASES[state?.phase ?? "None"] ?? state?.phase}
+      </Text>
+
+      <View style={{ flex: 1 }}>
+        <ChampionBrowser champs={champs} />
       </View>
-      <Text selectable>{JSON.stringify(state, null, 2)}</Text>
+
       <Modal
         visible={status === "live" && !!state?.readyCheck}
         transparent
         animationType="fade"
       >
-        <View
-          style={{
-            flex: 1,
-            justifyContent: "center",
-            alignItems: "center",
-            backgroundColor: "rgba(0,0,0,0.85)",
-          }}
-        >
+        <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "rgba(0,0,0,0.85)" }}>
           {state?.readyCheck ? (
             <ReadyCheckCard
               readyCheck={state.readyCheck}
@@ -126,6 +109,6 @@ export default function RemoteScreen({
         </View>
       </Modal>
       <Button title="Disconnect" onPress={onDisconnect} />
-    </ScrollView>
+    </View>
   );
 }
