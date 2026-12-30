@@ -197,6 +197,7 @@ export default function RemoteScreen({
               </Text>
               <Switch value={vibrate} onValueChange={setVibrate} />
             </View>
+            <Button title="Disconnect" onPress={onDisconnect} />
           </View>
         ) : null}
       </View>
