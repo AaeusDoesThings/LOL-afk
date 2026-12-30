@@ -1,4 +1,4 @@
-import { View, Button, Text, Modal } from "react-native";
+import { Switch, View, Button, Text, Modal, Vibration } from "react-native";
 import { useRemote } from "./useRemote";
 import type { Pairing } from "./storage";
 import { recDots } from "./recDots";
@@ -8,6 +8,8 @@ import { ApiClient, ApiError, normalizeBaseUrl } from "./api";
 import ReadyCheckCard from "./ReadyCheckCard";
 import ChampSelectView from "./ChampSelectView";
 import ChampionBrowser from "./ChampionBrowser";
+import SideMenu, { type Tab } from "./SideMenu";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 
 const LABEL = {
   connecting: "Connecting...",
@@ -35,7 +37,7 @@ export default function RemoteScreen({
   const { state, status } = useRemote(pairing);
   const dots = recDots(status === "reconnecting");
   const champs = useChampions();
-  
+
   const api = useMemo(
     () => new ApiClient(normalizeBaseUrl(pairing.address), pairing.token),
     [pairing.token, pairing.address],
@@ -63,6 +65,43 @@ export default function RemoteScreen({
     }
   }
 
+  const [tab, setTab] = useState<Tab>("Champions");
+  const [me, setMe] = useState("");
+  const [keepAwake, setKeepAwake] = useState(true);
+
+  useEffect(() => {
+    if (!keepAwake) {
+      deactivateKeepAwake("ExpoKeepAwakeDefaultTag").catch(() => {});
+      return;
+    }
+    activateKeepAwakeAsync("remote").catch((err) => console.log(err.message));
+    return () => {
+      deactivateKeepAwake("remote").catch(() => {});
+    };
+  }, [keepAwake]);
+
+  const [vibrate, setVibrate] = useState(true);
+  const waitingForAns =
+    status === "live" && state?.readyCheck?.playerResponse === "None";
+  useEffect(() => {
+    if (!vibrate || !waitingForAns) return;
+    Vibration.vibrate();
+    const timers = [1000, 2000].map((ms) =>
+      setTimeout(() => Vibration.vibrate(), ms),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [vibrate, waitingForAns]);
+
+  useEffect(() => {
+    if (tab !== "Settings") return;
+    setMe("");
+    if (status !== "live" || !state?.connected) return;
+    api
+      .me()
+      .then((r) => setMe(r.name))
+      .catch((err) => console.log(err.message));
+  }, [tab, status, state?.connected, api]);
+
   if (state?.phase === "ChampSelect" && state.champSelect) {
     return (
       <ChampSelectView
@@ -84,12 +123,83 @@ export default function RemoteScreen({
       <Text style={{ color: "#a09b8c", textAlign: "center" }}>
         {status === "reconnecting" ? `Reconnecting${dots}` : LABEL[status]}
       </Text>
-      <Text style={{ color: "#f0e6d2", fontSize: 24, fontWeight: "800", textAlign: "center", fontFamily: "Georgia"}}>
+      <Text
+        style={{
+          color: "#f0e6d2",
+          fontSize: 24,
+          fontWeight: "800",
+          textAlign: "center",
+          fontFamily: "Georgia",
+        }}
+      >
         {PHASES[state?.phase ?? "None"] ?? state?.phase}
       </Text>
 
       <View style={{ flex: 1 }}>
-        <ChampionBrowser champs={champs} />
+        {tab === "Champions" ? <ChampionBrowser champs={champs} /> : null}
+        {tab === "Settings" ? (
+          <View style={{ gap: 32, paddingTop: 16 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: "#f0e6d2", fontSize: 18 }}>
+                Connected as
+              </Text>
+              <Text style={{ color: "#a09b8c", fontSize: 18 }}>
+                {me || "-"}
+              </Text>
+            </View>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: "#f0e6d2", fontSize: 18 }}>
+                Auto-accept
+              </Text>
+              <Switch
+                value={state?.autoAccept ?? false}
+                disabled={status !== "live"}
+                onValueChange={(on) => {
+                  api
+                    .setAutoAccept(on)
+                    .catch((err) => console.log(err.message));
+                }}
+              />
+            </View>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: "#f0e6d2", fontSize: 18 }}>
+                Keep screen awake
+              </Text>
+              <Switch value={keepAwake} onValueChange={setKeepAwake} />
+            </View>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: "#f0e6d2", fontSize: 18 }}>
+                Vibrate on match
+              </Text>
+              <Switch value={vibrate} onValueChange={setVibrate} />
+            </View>
+            <Button title="Disconnect" onPress={onDisconnect} />
+          </View>
+        ) : null}
       </View>
 
       <Modal
@@ -97,7 +207,14 @@ export default function RemoteScreen({
         transparent
         animationType="fade"
       >
-        <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "rgba(0,0,0,0.85)" }}>
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "center",
+            alignItems: "center",
+            backgroundColor: "rgba(0,0,0,0.85)",
+          }}
+        >
           {state?.readyCheck ? (
             <ReadyCheckCard
               readyCheck={state.readyCheck}
@@ -108,7 +225,7 @@ export default function RemoteScreen({
           ) : null}
         </View>
       </Modal>
-      <Button title="Disconnect" onPress={onDisconnect} />
+      <SideMenu tab={tab} onSelect={setTab} />
     </View>
   );
 }

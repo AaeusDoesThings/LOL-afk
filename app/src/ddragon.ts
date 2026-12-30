@@ -74,19 +74,29 @@ export function useRuneTrees(): RuneTree[] {
 }
 
 export type Ability = {
-  key: string; name: string; icon: string; description: string;
-  cooldown?: string; cost?: string; range?: string;
-}
+  key: string;
+  name: string;
+  icon: string;
+  description: string;
+  cooldown?: string;
+  cost?: string;
+  range?: string;
+};
 
 const cache: Record<number, Ability[]> = {};
 
-const plain = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "");
+const plain = (s: string) =>
+  s.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "");
 
 export async function loadAbilities(champ: Champion): Promise<Ability[]> {
   if (cache[champ.id]) return cache[champ.id];
 
-  const [, version, file] = champ.icon.match(/cdn\/([^/]+)\/img\/champion\/(.+)\.png$/)!;
-  const res = await fetch(`${BASE}/cdn/${version}/data/en_US/champion/${file}.json`);
+  const [, version, file] = champ.icon.match(
+    /cdn\/([^/]+)\/img\/champion\/(.+)\.png$/,
+  )!;
+  const res = await fetch(
+    `${BASE}/cdn/${version}/data/en_US/champion/${file}.json`,
+  );
   const data = (await res.json()).data[file];
   const img = `${BASE}/cdn/${version}/img`;
 

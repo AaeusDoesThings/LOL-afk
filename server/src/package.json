@@ -11,6 +11,7 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
+    "qrcode": "^1.5.4",
     "wscat": "^6.1.0"
   }
 }

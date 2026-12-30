@@ -70,4 +70,12 @@ export class ApiClient {
   saveRunePage(page: object) {
     return this.request("/api/rune-save", "POST", page);
   }
+
+  setAutoAccept(enabled: boolean) {
+    return this.request("/api/auto-accept", "POST", { enabled });
+  }
+
+  me() {
+    return this.request("/api/me");
+  }
 }
